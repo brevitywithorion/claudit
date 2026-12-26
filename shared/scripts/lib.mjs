@@ -23,7 +23,7 @@ export function createFetcher({ fixtures, save, rate = 2, retries = 2, backoff =
         if (wait > 0) await sleep(wait);
         last = Date.now();
         try {
-          const res = await fetch(url, { redirect: 'manual', headers: { 'User-Agent': USER_AGENT, Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }, signal: AbortSignal.timeout(30000) });
+          const res = await fetch(url, { redirect: 'manual', headers: { 'User-Agent': USER_AGENT, Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'en-US,en;q=0.9' }, signal: AbortSignal.timeout(30000) });
           r = { url, status: res.status, location: res.headers.get('location'), contentType: res.headers.get('content-type'), xRobots: res.headers.get('x-robots-tag'), text: await res.text() };
           if (res.status === 429) r.error = '429 rate limited (not a fact about the page)';
           else if (res.status >= 500 || !valid(r)) r.retry = true;

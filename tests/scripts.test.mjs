@@ -65,3 +65,23 @@ test('page scripts end in an expression, since that value is what the call retur
     assert.doesNotMatch(last, /^(const|let|var|function|if|for|return|\}\)?;?$)/, `${f} ends with "${last}"`);
   }
 });
+
+test('createFetcher sends a browser Accept-Language instead of the * Node adds', async () => {
+  const { createServer } = await import('node:http');
+  const { createFetcher } = await import('../shared/scripts/lib.mjs');
+  const seen = [];
+  const server = createServer((req, res) => {
+    seen.push(req.headers['accept-language']);
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<html></html>');
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  try {
+    const { get } = createFetcher({ rate: 1000 });
+    const r = await get(`http://127.0.0.1:${server.address().port}/products/example`);
+    assert.equal(r.status, 200);
+  } finally {
+    server.close();
+  }
+  assert.deepEqual(seen, ['en-US,en;q=0.9']);
+});
