@@ -11,7 +11,7 @@ import { allowed, checkProducts, disp, isPageLike, norm, parsePage, parseRobots,
 
 const THRESHOLDS = { sitemap: 100, titles: 95, descriptions: 90, products: 100 };
 const TITLE_MAX = 60, TITLE_MIN = 15, DESC_MAX = 160, DESC_MIN = 50, THIN_WORDS = 150, SHOW = 10;
-const CHALLENGE = /Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare/i;
+const CHALLENGE = /Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare|Verifying your connection/i;
 
 const a = parseArgs(process.argv.slice(2), { max: '600', rate: '2' });
 if (!a._[0]) {
@@ -31,6 +31,7 @@ console.log(`SEO crawl of ${origin}`);
 
 section('robots.txt');
 const robotsRes = await get(origin + '/robots.txt');
+if (isBlocked(robotsRes)) stopBlocked(origin + '/robots.txt', robotsRes);
 const robots = parseRobots(robotsRes.status === 200 ? robotsRes.text : '');
 const { agent, rules } = rulesFor(robots);
 if (robotsRes.error) line('ERROR', robotsRes.error);
@@ -52,6 +53,7 @@ while (sitemapQueue.length) {
   if (seenSitemaps.has(sm) || seenSitemaps.size > 200) continue;
   seenSitemaps.add(sm);
   const r = await get(sm);
+  if (isBlocked(r)) stopBlocked(sm, r);
   const name = pathOf(sm);
   if (r.error) { line('ERROR', `${name}: ${r.error}`); continue; }
   if (r.status !== 200) { line('CHECK', `${name} answered ${r.status}`); continue; }
@@ -67,13 +69,13 @@ line('·', `${plural(sitemapUrls.size, 'unique URL')} across the sitemaps`);
 
 section('Homepage');
 const home = await visit(origin + '/', 'home');
+if (home.blocked) {
+  line('ERROR', `the homepage answered ${home.blocked.status}${home.blocked.challenge ? " with a bot challenge" : ""}; plain HTTP can't crawl this site. Run the template pass in Chrome and report the site-wide checks as not run.`);
+  finish([...errors, 'bot challenge']);
+}
 if (home.error) line('ERROR', home.error);
 else {
   const text = home.text || '';
-  if (CHALLENGE.test(text) && home.status >= 400) {
-    line('ERROR', `the homepage answered ${home.status} with a bot challenge; plain HTTP can't crawl this site. Run the template pass in Chrome and report the site-wide checks as not run.`);
-    finish([...errors, 'bot challenge']);
-  }
   line(home.status === 200 && home.hops.length === 1 ? 'OK' : 'CHECK', `${home.status}${home.hops.length > 1 ? ' after ' + chain(home) : ''}`);
   const tells = [/cdn\.shopify\.com|Shopify\.theme/.test(text) && 'Shopify', /data-page=/.test(text) && 'Inertia (data-page)', /requirejs|Magento_/.test(text) && 'Magento', /wp-content|wp-includes/.test(text) && 'WordPress', /hs-scripts|hubspot/i.test(text) && 'HubSpot'].filter(Boolean);
   line('·', `platform tells: ${tells.join(', ') || 'none'}`);
@@ -241,6 +243,13 @@ async function visit(url, source) {
     r = await get(cur);
     fetched++;
     if (fetched % 25 === 0) process.stderr.write(`  ${fetched} requests\n`);
+    if (isBlocked(r)) {
+      p.error = r.error || `${r.status}: bot challenge`;
+      p.blocked = { status: r.status, challenge: CHALLENGE.test(r.text || "") };
+      // The homepage reports its own challenge; anywhere later, the site is blocking the crawl, so stop.
+      if (source !== 'home') stopBlocked(cur, r);
+      return p;
+    }
     if (r.error) { p.error = r.error; return p; }
     p.hops.push({ url: cur, status: r.status });
     if (r.status >= 300 && r.status < 400 && r.location) {
@@ -280,4 +289,15 @@ function lengths(what, pairs, min, maxLen) {
   const long = pairs.filter(([, n]) => n > maxLen), short = pairs.filter(([, n]) => n < min);
   for (const [s, g] of groupBy(long, ([p]) => shape(p.url))) line('CHECK', `${plural(g.length, what)} over ${maxLen} characters on pages shaped ${s}; longest ${Math.max(...g.map(([, n]) => n))} (${pathOf(g.sort((x, y) => y[1] - x[1])[0][0].url)})`);
   for (const [s, g] of groupBy(short, ([p]) => shape(p.url))) line('CHECK', `${plural(g.length, what)} under ${min} characters on pages shaped ${s}; e.g., ${pathOf(g[0][0].url)} (${g[0][1]})`);
+}
+
+// A 429 that lasts through the fetcher's retries, or an error page that is a bot challenge.
+function isBlocked(r) {
+  return r.status === 429 || (r.status >= 400 && CHALLENGE.test(r.text || ''));
+}
+
+function stopBlocked(url, r) {
+  section('Crawl');
+  line('ERROR', `${d(url)} answered ${r.status}${CHALLENGE.test(r.text || '') ? ' with a bot challenge' : ''}; the site is blocking this crawl, so it stopped here instead of retrying the remaining URLs. Responses saved with --save can be replayed with --fixtures.`);
+  finish([...errors, 'blocked by the site']);
 }
