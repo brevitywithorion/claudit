@@ -73,6 +73,17 @@ for (let y = 0; y < h; y += Math.max(800, h / SCROLL_STEPS)) {
 const scrolledTo = Math.round(scroller.scrollTop);
 scroller.scrollTo({ top: 0, behavior: 'instant' });
 
+// Text that fades in on scroll can still be partly transparent here, and axe measures it mid-fade.
+// Wait for finite animations and transitions to finish, capped so a slow one can't hit the 45 s evaluation limit.
+if (document.getAnimations) {
+  const fading = document.getAnimations().filter(a => {
+    try {
+      return (a.playState === 'running' || a.playState === 'pending') && a.effect?.getComputedTiming().iterations !== Infinity;
+    } catch (e) { return false; }
+  });
+  if (fading.length) await Promise.race([Promise.all(fading.map(a => a.finished.catch(() => {}))), new Promise(r => setTimeout(r, 5000))]);
+}
+
 if (!window.axe) {
   const src = await fetch('https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js').then(r => r.text());
   (0, eval)(src);
